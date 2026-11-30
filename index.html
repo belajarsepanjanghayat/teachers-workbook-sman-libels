@@ -2736,7 +2736,31 @@
         if (statusEl) statusEl.innerText = '❌ Gagal menyimpan — periksa koneksi internet';
       }
     }
+function tanggalSesiISO(s) {
+  if (s.tanggal) return s.tanggal;
+  const ts = Number(String(s._id).split('_').pop());
+  if (isNaN(ts)) return '';
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
+async function editTanggalSesi(sesiId, tanggalBaru) {
+  if (!tanggalBaru) return;
+  const statusEl = document.getElementById('spreadsheet-autosave-status');
+  if (statusEl) statusEl.innerText = '⏳ Menyimpan tanggal...';
+  try {
+    const sesi = spreadsheetSesiCache[sesiId] || await dbNilai.get(sesiId);
+    sesi.tanggal = tanggalBaru;
+    await dbNilai.put(sesi);
+    spreadsheetSesiCache[sesiId] = sesi;
+    await loadSpreadsheetNilai(); // muat ulang supaya urutan kolom ikut menyesuaikan tanggal
+    const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    if (statusEl) statusEl.innerText = `✅ Tanggal tersimpan pukul ${jam}`;
+  } catch (err) {
+    if (statusEl) statusEl.innerText = '❌ Gagal menyimpan tanggal — periksa koneksi internet';
+  }
+}
     async function tambahSesiNilaiBaru() {
       const kelas = document.getElementById('spreadsheet-pilih-kelas').value;
       if (!kelas) { alert('Pilih kelas dulu di dropdown atas sebelum menambah kolom nilai.'); return; }
@@ -2747,7 +2771,7 @@
 
       const docId = `${currentUser._id}_${kelas}_${kategori}_${Date.now()}`;
       try {
-        await dbNilai.put({ _id: docId, guru_id: currentUser._id, kelas: kelas, kategori: kategori, judul: judul, data: {} });
+        await dbNilai.put({ _id: docId, guru_id: currentUser._id, kelas: kelas, kategori: kategori, judul: judul, tanggal: tanggalSesiISO({ _id: docId }), data: {} });
         document.getElementById('spreadsheet-tambah-judul').value = '';
         await loadSpreadsheetNilai();
       } catch (err) {
@@ -2838,7 +2862,7 @@
 
       const allNilai = await dbNilai.allDocs({ include_docs: true });
       const sesi = allNilai.rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id && d.kelas === kelas && ['tugas', 'ujian'].includes(d.kategori));
-      sesi.sort((a, b) => (Number(a._id.split('_').pop()) || 0) - (Number(b._id.split('_').pop()) || 0));
+      sesi.sort((a, b) => tanggalSesiISO(a).localeCompare(tanggalSesiISO(b)) || ((Number(a._id.split('_').pop()) || 0) - (Number(b._id.split('_').pop()) || 0)));
 
       if (scrollHint) {
         if (sesi.length > 4) scrollHint.classList.remove('view-hidden');
@@ -2863,15 +2887,13 @@
       }
 
       let headHtml = '<th class="p-3 text-left pl-4 sticky top-0 left-0 z-30 bg-slate-50 min-w-[150px] border-r border-slate-200 shadow-sm">Nama Siswa</th>';
-      sesi.forEach(s => {
+            sesi.forEach(s => {
         const warna = s.kategori === 'tugas' ? 'text-blue-600' : 'text-purple-600';
         const ikon = s.kategori === 'tugas' ? '📝' : '🎯';
-        const ts = Number(s._id.split('_').pop());
-        const tglFormat = !isNaN(ts) ? new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
         headHtml += `
-          <th class="p-2 text-center min-w-[100px] align-top sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-sm">
+          <th class="p-2 text-center min-w-[120px] align-top sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-sm">
             <div class="${warna} normal-case font-extrabold text-[10px] leading-tight">${ikon} ${s.judul}</div>
-            <div class="text-[9px] text-slate-400 font-semibold normal-case mt-0.5">📅 ${tglFormat}</div>
+            <input type="date" value="${tanggalSesiISO(s)}" onchange="editTanggalSesi('${s._id}', this.value)" title="Klik untuk ubah tanggal" class="mt-1 w-full p-1 border rounded-lg text-[10px] font-semibold text-slate-600 bg-white normal-case">
             <button onclick="hapusNilaiEntry('${s._id}', this)" title="Hapus sesi ini" class="mt-1 text-[9px] text-rose-400 hover:text-rose-600 font-bold normal-case">🗑️ Hapus</button>
           </th>`;
       });
