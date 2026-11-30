@@ -3539,33 +3539,35 @@ function keBukuNilai(kelas) {
     }
 
     function renderAvatarSiswa(poin) {
-      document.getElementById('avatar-poin-siswa').innerText = poin;
-      const kostumAktif = currentUser.avatarKostum || 'starter';
-      document.getElementById('avatar-display-siswa').innerHTML = getAvatarSVG(kostumAktif, 110);
+  const elPoin = document.getElementById('avatar-poin-siswa');
+  const elFoto = document.getElementById('avatar-display-siswa');
+  const grid = document.getElementById('grid-bingkai-siswa');
+  if (elPoin) elPoin.innerText = poin;
 
-      const grid = document.getElementById('grid-kostum-siswa');
-      grid.innerHTML = daftarKostum.map(k => {
-        const terbuka = kostumTerbuka(k, poin);
-        const aktif = kostumAktif === k.id;
-        if (!terbuka) {
-          return `
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center opacity-60">
-              <div class="scale-75 origin-top">${getAvatarSVG(k.id, 70)}</div>
-              <p class="text-[10px] font-bold text-slate-500 mt-1">${k.nama}</p>
-              <p class="text-[9px] font-extrabold text-slate-400">🔒 ${k.poin} Poin</p>
-            </div>
-          `;
-        }
-        return `
-          <button onclick="pilihKostum('${k.id}')" class="p-3 rounded-2xl border text-center transition ${aktif ? 'bg-blue-50 border-[#1a73e8] shadow-sm' : 'bg-white border-slate-200 hover:border-blue-200 hover:bg-blue-50/40'}">
-            <div class="scale-75 origin-top">${getAvatarSVG(k.id, 70)}</div>
-            <p class="text-[10px] font-bold text-slate-700 mt-1">${k.nama}</p>
-            <p class="text-[9px] font-extrabold ${aktif ? 'text-[#1a73e8]' : 'text-emerald-600'}">${aktif ? '✓ Dipakai' : 'Terbuka'}</p>
-          </button>
-        `;
-      }).join('');
+  const bingkaiAktif = currentUser.avatarBingkai || 'polos';
+  if (elFoto) elFoto.innerHTML = fotoProfilHtml(currentUser.fotoProfil, 'w-28 h-28', bingkaiAktif);
+  if (!grid) return;
+
+  grid.innerHTML = daftarBingkai.map(b => {
+    const terbuka = bingkaiTerbuka(b, poin);
+    const aktif = bingkaiAktif === b.id;
+    const preview = fotoProfilHtml(currentUser.fotoProfil, 'w-14 h-14', b.id);
+    if (!terbuka) {
+      return `
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-center opacity-60">
+          ${preview}
+          <p class="text-[10px] font-bold text-slate-500 mt-1.5">${b.nama}</p>
+          <p class="text-[9px] font-extrabold text-slate-400">🔒 ${b.poin} Poin</p>
+        </div>`;
     }
-
+    return `
+      <button onclick="pilihBingkai('${b.id}')" class="p-3 rounded-2xl border text-center transition ${aktif ? 'bg-blue-50 border-[#1a73e8] shadow-sm' : 'bg-white border-slate-200 hover:border-blue-200 hover:bg-blue-50/40'}">
+        ${preview}
+        <p class="text-[10px] font-bold text-slate-700 mt-1.5">${b.nama}</p>
+        <p class="text-[9px] font-extrabold ${aktif ? 'text-[#1a73e8]' : 'text-emerald-600'}">${aktif ? '✓ Dipakai' : 'Terbuka'}</p>
+      </button>`;
+  }).join('');
+}
     function toggleGantiKostum() {
       const grid = document.getElementById('grid-kostum-siswa');
       const btn = document.getElementById('btn-ganti-kostum');
@@ -3768,7 +3770,28 @@ items.sort((a, b) => prioritas(a.status) - prioritas(b.status) || b.ts - a.ts);
         }
       });
     }
+async function gabungFotoKePdf(files) {
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = pdf.internal.pageSize.getWidth();
+  const H = pdf.internal.pageSize.getHeight();
 
+  for (let i = 0; i < files.length; i++) {
+    const dataUri = await resizeImageToBase64(files[i], 1400, 0.75);
+    const dim = await new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res({ w: im.width, h: im.height });
+      im.onerror = () => rej(new Error('Gagal membaca salah satu foto.'));
+      im.src = dataUri;
+    });
+    const rasio = Math.min((W - 10) / dim.w, (H - 10) / dim.h);
+    const w = dim.w * rasio, h = dim.h * rasio;
+    if (i > 0) pdf.addPage();
+    pdf.addImage(dataUri, 'JPEG', (W - w) / 2, (H - h) / 2, w, h);
+  }
+  const blob = pdf.output('blob');
+  return new File([blob], `Tugas_${currentUser.name.replace(/\s+/g, '_')}.pdf`, { type: 'application/pdf' });
+}
     async function uploadTugasFile(materiId, guruId, mapel, btnEl) {
       const fileInput = document.getElementById(`file-tugas-${materiId}`);
       const file = fileInput.files[0];
