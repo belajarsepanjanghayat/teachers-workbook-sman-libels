@@ -3793,56 +3793,60 @@ async function gabungFotoKePdf(files) {
   return new File([blob], `Tugas_${currentUser.name.replace(/\s+/g, '_')}.pdf`, { type: 'application/pdf' });
 }
     async function uploadTugasFile(materiId, guruId, mapel, btnEl) {
-      const fileInput = document.getElementById(`file-tugas-${materiId}`);
-      const file = fileInput.files[0];
-      if (!file) { alert('Pilih file terlebih dahulu.'); return; }
+  // Ambil input file yang satu wadah dengan tombol yang diklik (ID bisa ganda di halaman)
+  const fileInput = btnEl.parentElement.querySelector('input[type="file"]')
+                 || document.getElementById(`file-tugas-${materiId}`);
+  const file = fileInput && fileInput.files[0];
+  if (!file) { alert('Pilih file terlebih dahulu.'); return; }
 
-      const MAX_SIZE = 20 * 1024 * 1024;
-      if (file.size > MAX_SIZE) {
-        alert('Ukuran file maksimal 20MB. Ukuran file kamu: ' + (file.size / 1024 / 1024).toFixed(1) + 'MB.');
-        return;
-      }
+  const MAX_SIZE = 20 * 1024 * 1024;
+  if (file.size > MAX_SIZE) {
+    alert('Ukuran file maksimal 20MB. Ukuran file kamu: ' + (file.size / 1024 / 1024).toFixed(1) + 'MB.');
+    return;
+  }
 
-      const teksAsli = btnEl.innerText;
-      btnEl.disabled = true;
-      btnEl.innerText = '⏳ Mengupload...';
+  const teksAsli = btnEl.innerText;
+  btnEl.disabled = true;
+  btnEl.innerText = '⏳ Mengupload...';
 
-      try {
-        const docId = `${materiId}_${currentUser._id}`;
+  try {
+    const docId = `${materiId}_${currentUser._id}`;
 
-        const ext = file.name.includes('.') ? '.' + file.name.split('.').pop() : '';
-        const storagePath = `tugas/${docId.replace(/[^a-zA-Z0-9_.-]/g, '_')}${ext}`;
+    // Bersihkan ekstensi supaya path storage selalu valid
+    const extMentah = file.name.includes('.') ? file.name.split('.').pop() : '';
+    const ext = extMentah ? '.' + extMentah.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+    const storagePath = `tugas/${docId.replace(/[^a-zA-Z0-9_.-]/g, '_')}${ext}`;
 
-        const { error: uploadError } = await supabaseClient.storage
-          .from('tugas-siswa')
-          .upload(storagePath, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
-        if (uploadError) throw uploadError;
+    const { error: uploadError } = await supabaseClient.storage
+      .from('tugas-siswa')
+      .upload(storagePath, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
+    if (uploadError) throw uploadError;
 
-        const { data: publicUrlData } = supabaseClient.storage
-          .from('tugas-siswa')
-          .getPublicUrl(storagePath);
+    const { data: publicUrlData } = supabaseClient.storage
+      .from('tugas-siswa')
+      .getPublicUrl(storagePath);
 
-        let catatanLama = '';
-        try {
-          const existing = await dbTugas.get(docId);
-          catatanLama = existing.catatanGuru || '';
-        } catch (e) {}
+    let catatanLama = '';
+    try {
+      const existing = await dbTugas.get(docId);
+      catatanLama = existing.catatanGuru || '';
+    } catch (e) {}
 
-        await dbTugas.put({
-          _id: docId, materiId: materiId, guru_id: guruId, mapel: mapel,
-          nis: currentUser._id, namaSiswa: currentUser.name,
-          fileName: file.name, mimeType: file.type, fileUrl: publicUrlData.publicUrl,
-          waktuUpload: new Date().toISOString(), status: 'Belum Dinilai', nilai: null, catatanGuru: catatanLama
-        });
+    await dbTugas.put({
+      _id: docId, materiId: materiId, guru_id: guruId, mapel: mapel,
+      nis: currentUser._id, namaSiswa: currentUser.name,
+      fileName: file.name, mimeType: file.type, fileUrl: publicUrlData.publicUrl,
+      waktuUpload: new Date().toISOString(), status: 'Belum Dinilai', nilai: null, catatanGuru: catatanLama
+    });
 
-        alert('✅ Tugas berhasil diupload!');
-        renderDashboardSiswa();
-      } catch (err) {
-        alert('❌ Gagal mengupload tugas. Periksa koneksi internet atau ukuran file.\n\nDetail: ' + err.message);
-        btnEl.disabled = false;
-        btnEl.innerText = teksAsli;
-      }
-    }
+    alert('✅ Tugas berhasil diupload!');
+    renderDashboardSiswa();
+  } catch (err) {
+    alert('❌ Gagal mengupload tugas.\n\nDetail: ' + (err.message || JSON.stringify(err)));
+    btnEl.disabled = false;
+    btnEl.innerText = teksAsli;
+  }
+}
 
     async function renderDashboardOrtu() {
       const nisAnak = currentUser.nis_anak;
