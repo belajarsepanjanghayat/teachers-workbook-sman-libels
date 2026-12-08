@@ -3857,98 +3857,153 @@ async function uploadFotoSiswa() {
         alert('❌ Gagal mengganti kostum. Detail: ' + err.message);
       }
     }
+    function escHtml(t) {
+      return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
 
-    function buildChecklistItems(mapelDoc, nilaiDocs, materiDocs, submissionMap) {
+    function linkAman(u) {
+      return (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u.replace(/"/g, '%22').replace(/'/g, '%27') : '';
+    }
+        function buildChecklistItems(mapelDoc, nilaiDocs, materiDocs, submissionMap) {
       const siswaDocId = mapelDoc._id;
       const guruId = mapelDoc.guru_id;
+      const sekarang = Date.now();
       const items = [];
 
+      // Kolom Buku Nilai untuk kelas siswa — langsung tampil begitu kolom dibuat
       nilaiDocs
-  .filter(d => d.guru_id === guruId && d.data && d.data[siswaDocId] !== undefined && ['tugas', 'ujian', 'aktif'].includes(d.kategori))
-  .forEach(d => {
-    const jenisLabel = d.kategori === 'tugas' ? 'Tugas' : (d.kategori === 'ujian' ? 'Ujian' : 'Keaktifan');
-    const belum = !!(d.belum && d.belum[siswaDocId]);
-    items.push({
-      judul: d.judul,
-      jenis: jenisLabel,
-      status: belum ? 'belum_dikerjakan' : 'selesai',
-      ts: Number(d._id.split('_').pop()) || 0,
-      materiId: belum ? d._id : null,
-      guruId: guruId,
-      mapel: mapelDoc.mapel || '',
-      sub: belum ? (submissionMap[d._id] || null) : null
-    });
-  });
-      
-      const materiTugas = materiDocs.filter(m => {
-        if (m.guru_id !== guruId || !m.perluDikumpulkan) return false;
-        const kt = m.kelasTarget || ['SEMUA'];
-        return kt.includes('SEMUA') || kt.includes(mapelDoc.kelas);
-      });
+        .filter(d => d.guru_id === guruId && d.kelas === mapelDoc.kelas && ['tugas', 'ujian', 'aktif'].includes(d.kategori))
+        .forEach(d => {
+          const sudahAdaNilai = !!(d.data && d.data[siswaDocId] !== undefined);
+          const belum = !!(d.belum && d.belum[siswaDocId]);
+          const sub = submissionMap[d._id] || null;
 
-      materiTugas.forEach(m => {
-  const sub = submissionMap[m._id];
-  const tsMatch = m._id.match(/\d+/g);
-  const ts = tsMatch ? Number(tsMatch[tsMatch.length - 1]) : 0;
-  items.push({
-    judul: m.judul, jenis: 'Tugas Upload',
-    status: sub ? 'sudah_kumpul' : 'belum_kumpul', ts,
-    materiId: m._id, guruId: m.guru_id, mapel: m.mapel || '',
-    terlambat: new Date().getTime() > new Date(m.tutup).getTime(),
-    sub: sub || null
-  });
-});
+          let status;
+          if (d.kategori === 'aktif') {
+            if (!sudahAdaNilai) return;
+            status = 'selesai';
+          } else if (belum) status = 'belum_dikerjakan';
+          else if (sudahAdaNilai) status = 'selesai';
+          else if (sub) status = 'sudah_kumpul';
+          else status = d.kategori === 'tugas' ? 'belum_dikerjakan' : 'belum_dinilai';
 
-      const prioritas = st => (st === 'belum_kumpul' || st === 'belum_dikerjakan') ? 0 : 1;
-items.sort((a, b) => prioritas(a.status) - prioritas(b.status) || b.ts - a.ts);
+          // Tugas yang dikembalikan guru muncul lagi supaya siswa bisa memperbaiki
+          if (d.kategori === 'tugas' && sub && sub.status === 'Dikembalikan') status = 'dikembalikan';
+
+          const jenisLabel = d.kategori === 'tugas' ? 'Tugas' : (d.kategori === 'ujian' ? 'Ujian' : 'Keaktifan');
+          items.push({
+            judul: d.judul, jenis: jenisLabel, status: status,
+            ts: Number(String(d._id).split('_').pop()) || 0,
+            tanggal: (typeof tanggalSesiISO === 'function') ? tanggalSesiISO(d) : '',
+            soal: bangunDaftarSoal(d.linkSoal, d.lampiran),
+            catatan: (status === 'dikembalikan' && sub) ? (sub.catatanGuru || '') : '',
+            materiId: (d.kategori === 'tugas' && (status === 'belum_dikerjakan' || status === 'sudah_kumpul' || status === 'dikembalikan')) ? d._id : null,
+            guruId: guruId, mapel: mapelDoc.mapel || '',
+            sub: sub
+          });
+        });
+
+      // Tugas dari Materi & GDrive — tampil setelah waktu buka, hanya untuk kelas tujuan
+      materiDocs
+        .filter(m => {
+          if (m.guru_id !== guruId || !m.perluDikumpulkan) return false;
+          const kt = m.kelasTarget || ['SEMUA'];
+          if (!(kt.includes('SEMUA') || kt.includes(mapelDoc.kelas))) return false;
+          const buka = new Date(m.buka).getTime();
+          return isNaN(buka) || buka <= sekarang;
+        })
+        .forEach(m => {
+          const sub = submissionMap[m._id];
+          const tsMatch = m._id.match(/\d+/g);
+          const ts = tsMatch ? Number(tsMatch[tsMatch.length - 1]) : 0;
+          const status = sub ? (sub.status === 'Dikembalikan' ? 'dikembalikan' : 'sudah_kumpul') : 'belum_kumpul';
+          const terlambat = sekarang > new Date(m.tutup).getTime();
+          items.push({
+            judul: m.judul, jenis: 'Tugas Upload',
+            status: status, ts: ts,
+            tutup: m.tutup,
+            soal: (terlambat && status !== 'dikembalikan') ? [] : bangunDaftarSoal(m.url, m.lampiran),
+            catatan: (status === 'dikembalikan' && sub) ? (sub.catatanGuru || '') : '',
+            materiId: m._id, guruId: m.guru_id, mapel: m.mapel || '',
+            terlambat: terlambat,
+            sub: sub || null
+          });
+        });
+
+      const prioritas = st => (st === 'belum_kumpul' || st === 'belum_dikerjakan' || st === 'dikembalikan') ? 0 : 1;
+      items.sort((a, b) => prioritas(a.status) - prioritas(b.status) || b.ts - a.ts);
       return items;
     }
 
-    function renderChecklistHtml(items, bisaUpload) {
-  if (items.length === 0) {
-    return '<p class="text-[11px] text-slate-400 font-semibold py-2">Belum ada tugas/ujian untuk mapel ini.</p>';
-  }
-  return items.map(it => {
-    let badge;
-    if (it.status === 'belum_dikerjakan') {
-      badge = `<span class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-2.5 py-1 rounded-full border border-rose-200 shrink-0">❌ Belum Dikerjakan (Nilai 0)</span>`;
-    } else if (it.status === 'belum_kumpul') {
-      badge = `<span class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-2.5 py-1 rounded-full border border-rose-200 shrink-0">❌ Belum Dikumpulkan${it.terlambat ? ' (Lewat Tenggat)' : ''}</span>`;
-    } else if (it.status === 'sudah_kumpul') {
-      badge = `<span class="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✅ Sudah Dikumpulkan</span>`;
-    } else {
-      badge = `<span class="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✅ Sudah Dikerjakan</span>`;
-    }
+        function renderChecklistHtml(items, bisaUpload) {
+      if (items.length === 0) {
+        return '<p class="text-[11px] text-slate-400 font-semibold py-2">Belum ada tugas/ujian untuk mapel ini.</p>';
+      }
+      const fmt = v => {
+        const d = new Date(v);
+        return isNaN(d) ? '' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+      };
 
-    let blokUpload = '';
-    if (bisaUpload && it.materiId && (it.status === 'belum_kumpul' || it.status === 'belum_dikerjakan')) {
-      const infoSudah = it.sub
-        ? `<p class="text-[10px] font-bold text-emerald-600 mt-2">📎 Sudah diupload: ${it.sub.fileName} — menunggu guru menilai</p>`
-        : '';
-      blokUpload = `
-        <div class="mt-2 pt-2 border-t border-slate-100">
-          ${infoSudah}
-          <div class="flex items-center gap-2 mt-1.5">
-            <input type="file" id="file-tugas-${it.materiId}" class="text-[10px] flex-1 min-w-0">
-            <button onclick="uploadTugasFile('${it.materiId}', '${it.guruId}', '${it.mapel}', this)" class="shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg transition">${it.sub ? 'Ganti File' : '📤 Upload'}</button>
-          </div>
-        </div>`;
-    }
+      return items.map(it => {
+        let badge;
+        if (it.status === 'belum_dikerjakan') {
+          badge = `<span class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-2.5 py-1 rounded-full border border-rose-200 shrink-0">❌ Belum Dikerjakan</span>`;
+        } else if (it.status === 'belum_kumpul') {
+          badge = `<span class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-2.5 py-1 rounded-full border border-rose-200 shrink-0">❌ Belum Dikumpulkan${it.terlambat ? ' (Lewat Tenggat)' : ''}</span>`;
+        } else if (it.status === 'dikembalikan') {
+          badge = `<span class="text-[10px] font-extrabold bg-amber-50 text-amber-700 px-2.5 py-1 rounded-full border border-amber-200 shrink-0">↩️ Dikembalikan — Perbaiki</span>`;
+        } else if (it.status === 'belum_dinilai') {
+          badge = `<span class="text-[10px] font-extrabold bg-amber-50 text-amber-600 px-2.5 py-1 rounded-full border border-amber-200 shrink-0">⏳ Belum Ada Nilai</span>`;
+        } else if (it.status === 'sudah_kumpul') {
+          badge = `<span class="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✅ Sudah Dikumpulkan</span>`;
+        } else {
+          badge = `<span class="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✅ Sudah Dikerjakan</span>`;
+        }
 
-    return `
-      <div class="py-1.5 bg-white/60 px-3 rounded-xl">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <p class="text-xs font-bold text-slate-700 truncate">${it.judul}</p>
-            <p class="text-[10px] text-slate-400 font-semibold">${it.jenis}</p>
+        const waktu = it.tutup ? ` • Tenggat ${fmt(it.tutup)}` : (it.tanggal ? ` • Diberikan ${fmt(it.tanggal)}` : '');
+
+        const tombolSoal = (bisaUpload && it.status !== 'selesai' && it.soal && it.soal.length)
+          ? `<div class="flex flex-wrap gap-1.5">` + it.soal.map(s =>
+              `<a href="${linkAman(s.url)}" target="_blank" rel="noopener" class="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1a73e8] hover:bg-[#1557b0] text-white text-[11px] font-bold rounded-lg transition break-all">📄 ${escHtml(s.nama)} ➔</a>`
+            ).join('') + `</div>`
+          : '';
+
+        const catatanGuru = it.status === 'dikembalikan'
+          ? `<p class="mt-2 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">↩️ Dikembalikan guru${it.catatan ? ': ' + escHtml(it.catatan) : '. Silakan perbaiki lalu kirim ulang.'}</p>`
+          : '';
+
+        let blokUpload = '';
+        const boleUpload = it.materiId && (it.status === 'belum_kumpul' || it.status === 'belum_dikerjakan' || it.status === 'dikembalikan' || (it.status === 'sudah_kumpul' && !it.terlambat));
+        if (bisaUpload && boleUpload) {
+          const infoSudah = it.sub
+            ? `<p class="text-[10px] font-bold text-emerald-600 mt-2">📎 Sudah diupload: ${escHtml(it.sub.fileName)} — menunggu guru menilai</p>`
+            : '';
+          blokUpload = `
+            <div class="mt-2 pt-2 border-t border-slate-100">
+              ${infoSudah}
+              <div class="flex items-center gap-2 mt-1.5">
+                <input type="file" id="file-tugas-${it.materiId}" class="text-[10px] flex-1 min-w-0">
+                <button onclick="uploadTugasFile('${it.materiId}', '${it.guruId}', '${it.mapel}', this)" class="shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg transition">${it.sub ? 'Kirim Ulang' : '📤 Upload'}</button>
+              </div>
+            </div>`;
+        }
+
+        return `
+          <div class="py-1.5 bg-white/60 px-3 rounded-xl">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-700 truncate">${escHtml(it.judul)}</p>
+                <p class="text-[10px] text-slate-400 font-semibold">${it.jenis}${waktu}</p>
+              </div>
+              ${badge}
+            </div>
+            ${tombolSoal}
+            ${catatanGuru}
+            ${blokUpload}
           </div>
-          ${badge}
-        </div>
-        ${blokUpload}
-      </div>
-    `;
-  }).join('');
-}
+        `;
+      }).join('');
+    }
 
     async function loadDaftarMateriSiswa(guruKelasMap) {
       const guruIds = Object.keys(guruKelasMap);
