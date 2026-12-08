@@ -2761,6 +2761,19 @@ async function editTanggalSesi(sesiId, tanggalBaru) {
     if (statusEl) statusEl.innerText = '❌ Gagal menyimpan tanggal — periksa koneksi internet';
   }
 }
+    function htmlNilaiAkhir(s) {
+  const nil = s.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
+  const abs = s.absensi || { H: 0, S: 0, I: 0, D: 0, A: 0 };
+  const na = hitungNilaiAkhir(nil.rataTugas, nil.aktif, nil.rataUjian, abs);
+  const st = hitungStatusKKM(na, abs.A || 0, s.kelas);
+  const warna = st === 'Lulus' ? 'text-emerald-600' : (st === 'Belum Lulus' ? 'text-rose-600' : 'text-slate-400');
+  return `<span class="${warna}">${na.toFixed(1)}</span>`;
+}
+
+function updateSelNilaiAkhir(s) {
+  const el = document.getElementById(`nilai-akhir-${s._id}`);
+  if (el) el.innerHTML = htmlNilaiAkhir(s);
+}
     async function tambahSesiNilaiBaru() {
       const kelas = document.getElementById('spreadsheet-pilih-kelas').value;
       if (!kelas) { alert('Pilih kelas dulu di dropdown atas sebelum menambah kolom nilai.'); return; }
@@ -2897,6 +2910,7 @@ async function editTanggalSesi(sesiId, tanggalBaru) {
             <button onclick="hapusNilaiEntry('${s._id}', this)" title="Hapus sesi ini" class="mt-1 text-[9px] text-rose-400 hover:text-rose-600 font-bold normal-case">🗑️ Hapus</button>
           </th>`;
       });
+      headHtml += `<th class="p-3 text-center min-w-[90px] sticky top-0 right-0 z-30 bg-slate-50 border-l-2 border-slate-300 shadow-sm">🏁 Nilai Akhir</th>`;
       thead.innerHTML = headHtml;
 
       tbody.innerHTML = siswaKelas.map(s => {
@@ -2906,6 +2920,7 @@ async function editTanggalSesi(sesiId, tanggalBaru) {
 const val = belum ? 0 : ((sesiItem.data && sesiItem.data[s._id] !== undefined) ? sesiItem.data[s._id] : '');
 row += `<td class="p-1.5 text-center"><div class="flex flex-col items-center gap-1"><input type="number" min="0" max="100" value="${val}" ${belum ? 'disabled' : ''} onchange="editSelSpreadsheet('${sesiItem._id}', '${s._id}', this.value)" class="w-16 p-1.5 text-center border rounded-lg text-xs font-bold focus:bg-white focus:ring-2 focus:ring-[#1a73e8]/20 focus:outline-none ${belum ? 'bg-rose-50 border-rose-300 text-rose-600' : 'bg-slate-50 text-slate-800'}"><label class="flex items-center gap-1 text-[9px] font-bold text-rose-500 cursor-pointer"><input type="checkbox" ${belum ? 'checked' : ''} class="w-3 h-3 accent-rose-600" onchange="toggleBelumDikerjakan('${sesiItem._id}', '${s._id}', this.checked, this)"> Belum</label></div></td>`;
         });
+        row += `<td id="nilai-akhir-${s._id}" class="p-2 text-center font-black text-base sticky right-0 bg-slate-50 border-l-2 border-slate-300">${htmlNilaiAkhir(s)}</td>`;
         row += `</tr>`;
         return row;
       }).join('');
@@ -2972,6 +2987,7 @@ async function simpanSelSpreadsheet(sesiId, siswaId, val, belum) {
     s.status = hitungStatusKKM(s.nilaiAkhir, s.absensi.A, s.kelas);
     await dbSiswa.put(s);
     spreadsheetSiswaCache[siswaId] = s;
+    updateSelNilaiAkhir(s);
 
     const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     if (statusEl) statusEl.innerText = `✅ Tersimpan otomatis pukul ${jam}`;
