@@ -2774,6 +2774,26 @@ function updateSelNilaiAkhir(s) {
   const el = document.getElementById(`nilai-akhir-${s._id}`);
   if (el) el.innerHTML = htmlNilaiAkhir(s);
 }
+    function hitungUlangDariSesi(s, sesiKelas) {
+  s.nilai = s.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
+  s.absensi = s.absensi || { H: 0, S: 0, I: 0, D: 0, A: 0 };
+
+  // Nilai lama yang tidak berasal dari kolom Buku Nilai tetap ikut dihitung
+  const tugas = [...(s.nilai.riwayatTugas || []), ...Object.values(s.nilai.riwayatTugasUpload || {})];
+  const ujian = [...(s.nilai.riwayatUjian || [])];
+
+  // Setiap kolom Buku Nilai dihitung; sel kosong = 0
+  sesiKelas.forEach(x => {
+    const v = (x.data && x.data[s._id] !== undefined) ? Number(x.data[s._id]) : 0;
+    if (x.kategori === 'tugas') tugas.push(v);
+    else if (x.kategori === 'ujian') ujian.push(v);
+  });
+
+  s.nilai.rataTugas = hitungRataRata(tugas);
+  s.nilai.rataUjian = hitungRataRata(ujian);
+  s.nilaiAkhir = hitungNilaiAkhir(s.nilai.rataTugas, s.nilai.aktif, s.nilai.rataUjian, s.absensi);
+  s.status = hitungStatusKKM(s.nilaiAkhir, s.absensi.A, s.kelas);
+}
     async function tambahSesiNilaiBaru() {
       const kelas = document.getElementById('spreadsheet-pilih-kelas').value;
       if (!kelas) { alert('Pilih kelas dulu di dropdown atas sebelum menambah kolom nilai.'); return; }
