@@ -571,9 +571,20 @@
                 <input type="text" id="gdrive-judul" required placeholder="Contoh: Modul & Latihan Bab 1" class="w-full p-2.5 border rounded-xl bg-slate-50 focus:bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-[#1a73e8]/20 focus:outline-none">
               </div>
               <div>
-                <label class="block mb-1 text-slate-500 uppercase tracking-wider text-[10px]">Link Google Drive / URL</label>
-                <input type="url" id="gdrive-url" required placeholder="https://drive.google.com/..." class="w-full p-2.5 border rounded-xl bg-slate-50 focus:bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-[#1a73e8]/20 focus:outline-none">
+                <label class="block mb-1 text-slate-500 uppercase tracking-wider text-[10px]">Link Google Drive / URL (opsional jika upload file)</label>
+                <input type="url" id="gdrive-url" placeholder="https://drive.google.com/..." class="w-full p-2.5 border rounded-xl bg-slate-50 focus:bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-[#1a73e8]/20 focus:outline-none">
               </div>
+              <div>
+              <label class="block mb-1 text-slate-500 uppercase tracking-wider text-[10px]">Link Google Drive / URL (opsional jika upload file)</label>
+              <input type="url" id="gdrive-url" placeholder="https://drive.google.com/..." class="...">
+            </div>
+            <div>
+              <label class="block mb-1 text-slate-500 uppercase tracking-wider text-[10px]">Atau Upload File Soal / Materi</label>
+              <input type="file" multiple id="gdrive-file" class="w-full text-xs">
+              <p class="text-[10px] text-slate-400 font-semibold mt-1 normal-case">Bisa lebih dari satu file (maks. 10 file, masing-masing 20MB).</p>
+            </div>
+            <div>
+              <label class="block mb-1.5 text-slate-500 uppercase tracking-wider text-[10px]">Untuk Kelas:</label>
               <div>
                 <label class="block mb-1.5 text-slate-500 uppercase tracking-wider text-[10px]">Untuk Kelas:</label>
                 <div id="gdrive-kelas-checkboxes" class="flex flex-wrap gap-1.5 p-2.5 border rounded-xl bg-white max-h-32 overflow-y-auto"></div>
@@ -2793,6 +2804,32 @@ function updateSelNilaiAkhir(s) {
   s.nilai.rataUjian = hitungRataRata(ujian);
   s.nilaiAkhir = hitungNilaiAkhir(s.nilai.rataTugas, s.nilai.aktif, s.nilai.rataUjian, s.absensi);
   s.status = hitungStatusKKM(s.nilaiAkhir, s.absensi.A, s.kelas);
+}
+    async function uploadFileSoal(files, folder) {
+  const MAX_FILES = 10, MAX_SIZE = 20 * 1024 * 1024;
+  if (files.length > MAX_FILES) throw new Error(`Maksimal ${MAX_FILES} file sekali upload.`);
+  const hasil = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (f.size > MAX_SIZE) throw new Error(`File "${f.name}" lebih dari 20MB.`);
+    const extMentah = f.name.includes('.') ? f.name.split('.').pop() : '';
+    const ext = extMentah ? '.' + extMentah.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+    const path = `${folder}/${String(currentUser._id).replace(/[^a-zA-Z0-9_.-]/g, '_')}_${Date.now()}_${i + 1}${ext}`;
+    const { error } = await supabaseClient.storage.from('tugas-siswa')
+      .upload(path, f, { upsert: false, contentType: f.type || 'application/octet-stream' });
+    if (error) throw error;
+    const { data } = supabaseClient.storage.from('tugas-siswa').getPublicUrl(path);
+    hasil.push({ name: f.name, mimeType: f.type, url: data.publicUrl });
+  }
+  return hasil;
+}
+
+function bangunDaftarSoal(link, lampiran) {
+  const lamp = Array.isArray(lampiran) ? lampiran : [];
+  const hasil = [];
+  if (linkAman(link) && !lamp.some(f => f.url === link)) hasil.push({ url: link, nama: 'Buka Soal / Materi' });
+  lamp.forEach(f => hasil.push({ url: f.url, nama: f.name || 'File' }));
+  return hasil;
 }
     async function tambahSesiNilaiBaru() {
       const kelas = document.getElementById('spreadsheet-pilih-kelas').value;
