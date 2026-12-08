@@ -2831,6 +2831,7 @@ function bangunDaftarSoal(link, lampiran) {
   lamp.forEach(f => hasil.push({ url: f.url, nama: f.name || 'File' }));
   return hasil;
 }
+    
     async function tambahSesiNilaiBaru() {
       const kelas = document.getElementById('spreadsheet-pilih-kelas').value;
       if (!kelas) { alert('Pilih kelas dulu di dropdown atas sebelum menambah kolom nilai.'); return; }
@@ -3407,7 +3408,92 @@ async function simpanSelSpreadsheet(sesiId, siswaId, val, belum) {
       loadDaftarMateriGuru();
       loadPengumpulanTugas();
     }
+function badgeStatusSub(sub) {
+  if (sub.status === 'Dikembalikan') {
+    return `<span class="text-[10px] font-extrabold bg-amber-50 text-amber-700 px-2.5 py-1 rounded-full border border-amber-200 shrink-0">↩️ Dikembalikan</span>`;
+  }
+  if (sub.status === 'Sudah Dinilai') {
+    return `<span class="text-[10px] font-extrabold bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✅ Sudah Dinilai</span>`;
+  }
+  return `<span class="text-[10px] font-extrabold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full border border-slate-200 shrink-0">⏳ Belum Dinilai</span>`;
+}
 
+async function rekalkulasiNilaiSiswa(doc) {
+  doc.nilai = doc.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
+  doc.absensi = doc.absensi || { H: 0, S: 0, I: 0, D: 0, A: 0 };
+  if (typeof hitungUlangDariSesi === 'function') {
+    const semua = await dbNilai.allDocs({ include_docs: true });
+    const sesiKelas = semua.rows.map(r => r.doc).filter(d => d.guru_id === doc.guru_id && d.kelas === doc.kelas && ['tugas', 'ujian'].includes(d.kategori));
+    hitungUlangDariSesi(doc, sesiKelas);
+  } else {
+    doc.nilai.rataTugas = hitungRataRata(gabungkanNilaiTugas(doc.nilai));
+    doc.nilaiAkhir = hitungNilaiAkhir(doc.nilai.rataTugas, doc.nilai.aktif, doc.nilai.rataUjian, doc.absensi);
+    doc.status = hitungStatusKKM(doc.nilaiAkhir, doc.absensi.A, doc.kelas);
+  }
+}
+
+async function aksiPengumpulan(subDocId, aksi, btnEl) {
+  const teksAsli = btnEl.innerText;
+  try {
+    const sub = await dbTugas.get(subDocId);
+    const siswaDocId = `${sub.guru_id}_${sub.nis}`;
+    let siswa = null;
+    try { siswa = await dbSiswa.get(siswaDocId); } catch (e) {}
+
+    if (aksi === 'kembalikan') {
+      const catatan = prompt(`Kembalikan tugas ${sub.namaSiswa || sub.nis} untuk diperbaiki?\n\nTulis catatan untuk siswa (boleh dikosongkan):`, sub.catatanGuru || '');
+      if (catatan === null) return;
+
+      btnEl.disabled = true;
+      btnEl.innerText = '⏳...';
+      sub.status = 'Dikembalikan';
+      sub.nilai = null;
+      sub.catatanGuru = catatan.trim();
+      sub.waktuDikembalikan = new Date().toISOString();
+      await dbTugas.put(sub);
+
+      // Nilai upload sebelumnya dicabut dari rata-rata Tugas siswa
+      if (siswa && siswa.nilai && siswa.nilai.riwayatTugasUpload && siswa.nilai.riwayatTugasUpload[sub.materiId] !== undefined) {
+        delete siswa.nilai.riwayatTugasUpload[sub.materiId];
+        await rekalkulasiNilaiSiswa(siswa);
+        await dbSiswa.put(siswa);
+      }
+      alert('↩️ Tugas dikembalikan. Siswa akan melihat catatanmu dan bisa mengirim ulang.');
+
+    } else if (aksi === 'dinilai') {
+      const inputEl = document.getElementById(`nilai-tugas-${subDocId}`);
+      const raw = inputEl ? inputEl.value : '';
+      let nilaiBaru = null;
+      if (raw !== '') {
+        nilaiBaru = Number(raw);
+        if (isNaN(nilaiBaru) || nilaiBaru < 0 || nilaiBaru > 100) { alert('Nilai harus angka 0-100.'); return; }
+      }
+
+      btnEl.disabled = true;
+      btnEl.innerText = '⏳...';
+      if (nilaiBaru !== null) {
+        sub.nilai = nilaiBaru;
+        if (siswa) {
+          siswa.nilai = siswa.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
+          siswa.nilai.riwayatTugasUpload = siswa.nilai.riwayatTugasUpload || {};
+          siswa.nilai.riwayatTugasUpload[sub.materiId] = nilaiBaru;
+          await rekalkulasiNilaiSiswa(siswa);
+          await dbSiswa.put(siswa);
+        }
+      }
+      sub.status = 'Sudah Dinilai';
+      await dbTugas.put(sub);
+    }
+
+    await loadPengumpulanTugas();
+    renderTabelGuru();
+  } catch (err) {
+    alert('❌ Gagal memproses. Detail: ' + (err.message || JSON.stringify(err)));
+  } finally {
+    btnEl.disabled = false;
+    btnEl.innerText = teksAsli;
+  }
+}
     async function loadPengumpulanTugas() {
       const allMateri = await dbMateri.allDocs({ include_docs: true });
       const materiTugas = allMateri.rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id && d.perluDikumpulkan);
@@ -3444,14 +3530,20 @@ async function simpanSelSpreadsheet(sesiId, siswaId, val, belum) {
           const sub = subMap[s.nis];
           if (sub) {
             rows += `
-              <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-100">
-                <div class="min-w-0">
-                  <p class="font-bold text-xs text-slate-800 truncate">${s.nama}</p>
-                  <button onclick="bukaFileTugas('${sub._id}')" class="text-[11px] text-[#1a73e8] hover:underline font-semibold truncate block text-left">📎 ${sub.fileName || 'Lihat file'}</button>
+              <div class="p-3 rounded-xl bg-white border border-slate-100 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-bold text-xs text-slate-800 truncate">${escHtml(s.nama)}</p>
+                    <button onclick="bukaFileTugas('${sub._id}')" class="text-[11px] text-[#1a73e8] hover:underline font-semibold truncate block text-left max-w-full">📎 ${escHtml(sub.fileName || 'Lihat file')}</button>
+                    ${sub.status === 'Dikembalikan' && sub.catatanGuru ? `<p class="text-[10px] text-amber-700 font-semibold mt-0.5">Catatan: ${escHtml(sub.catatanGuru)}</p>` : ''}
+                  </div>
+                  ${badgeStatusSub(sub)}
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <input type="number" min="0" max="100" value="${sub.nilai !== null && sub.nilai !== undefined ? sub.nilai : ''}" placeholder="Nilai" id="nilai-tugas-${sub._id}" class="w-16 p-1.5 text-center border rounded-lg text-xs font-bold bg-slate-50">
                   <button onclick="simpanNilaiTugasUpload('${sub._id}', '${s._id}', '${m._id}', this)" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg transition">Simpan</button>
+                  <button onclick="aksiPengumpulan('${sub._id}', 'dinilai', this)" class="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded-lg border border-emerald-300 transition">✅ Sudah Dinilai</button>
+                  <button onclick="aksiPengumpulan('${sub._id}', 'kembalikan', this)" class="px-2.5 py-1.5 bg-white hover:bg-amber-50 text-amber-700 text-[10px] font-bold rounded-lg border border-amber-300 transition">↩️ Kembalikan</button>
                 </div>
               </div>
             `;
@@ -3498,11 +3590,19 @@ async function renderUploadDariBukuNilai(cont) {
   cont.innerHTML += `<h4 class="font-extrabold text-xs text-slate-500 uppercase tracking-wider pt-2">Upload dari Kolom Buku Nilai</h4>`;
   Object.keys(perSesi).forEach(sesiId => {
     const sesi = sesiMap[sesiId];
-    const rows = perSesi[sesiId].sort((a, b) => (a.namaSiswa || '').localeCompare(b.namaSiswa || '')).map(s => `
-      <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-100">
-        <div class="min-w-0">
-          <p class="font-bold text-xs text-slate-800 truncate">${s.namaSiswa || s.nis}</p>
-          <button onclick="bukaFileTugas('${s._id}')" class="text-[11px] text-[#1a73e8] hover:underline font-semibold truncate block text-left">📎 ${s.fileName || 'Lihat file'}</button>
+        const rows = perSesi[sesiId].sort((a, b) => (a.namaSiswa || '').localeCompare(b.namaSiswa || '')).map(s => `
+      <div class="p-3 rounded-xl bg-white border border-slate-100 space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="font-bold text-xs text-slate-800 truncate">${escHtml(s.namaSiswa || s.nis)}</p>
+            <button onclick="bukaFileTugas('${s._id}')" class="text-[11px] text-[#1a73e8] hover:underline font-semibold truncate block text-left max-w-full">📎 ${escHtml(s.fileName || 'Lihat file')}</button>
+            ${s.status === 'Dikembalikan' && s.catatanGuru ? `<p class="text-[10px] text-amber-700 font-semibold mt-0.5">Catatan: ${escHtml(s.catatanGuru)}</p>` : ''}
+          </div>
+          ${badgeStatusSub(s)}
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="aksiPengumpulan('${s._id}', 'dinilai', this)" class="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded-lg border border-emerald-300 transition">✅ Sudah Dinilai</button>
+          <button onclick="aksiPengumpulan('${s._id}', 'kembalikan', this)" class="px-2.5 py-1.5 bg-white hover:bg-amber-50 text-amber-700 text-[10px] font-bold rounded-lg border border-amber-300 transition">↩️ Kembalikan</button>
         </div>
       </div>`).join('');
 
@@ -3557,6 +3657,7 @@ function keBukuNilai(kelas) {
 
         alert('✅ Nilai tersimpan dan otomatis masuk ke rata-rata Tugas siswa!');
         renderTabelGuru();
+        loadPengumpulanTugas();
       } catch (err) {
         alert('❌ Gagal menyimpan nilai. Detail: ' + err.message);
       } finally {
