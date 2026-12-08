@@ -4606,5 +4606,18 @@ async function gabungFotoKePdf(files) {
 
     window.onload = () => { initDatabase(); };
   </script>
+  <script>
+  function escHtml(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function linkAman(u) {
+    return (typeof u === 'string' && /^https?:\/\//i.test(u))
+      ? u.replace(/"/g, '%22').replace(/'/g, '%27')
+      : '';
+  }
+</script>
 </body>
 </html>
