@@ -240,11 +240,19 @@
               </button>
             </div>
           </div>
+          <div id="bar-hapus-massal" class="px-6 py-3 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <span id="info-terpilih-siswa" class="text-xs font-semibold text-slate-500">Centang siswa untuk dihapus sekaligus</span>
+            <div class="flex items-center gap-2">
+              <button id="btn-hapus-terpilih" onclick="hapusSiswaTerpilih()" disabled class="text-xs bg-rose-50 hover:bg-rose-100 text-rose-600 px-3.5 py-1.5 rounded-full font-bold border border-rose-100 shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed">🗑️ Hapus Terpilih (0)</button>
+              <button id="btn-hapus-semua" onclick="hapusSemuaSiswa()" class="text-xs bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-1.5 rounded-full font-bold shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed">🗑️ Hapus Semua</button>
+            </div>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse">
               <thead>
                 <tr class="border-b border-slate-200/80 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-400 font-extrabold">
-                  <th class="p-4 pl-6 font-bold">Kelas</th>
+                  <th class="p-4 pl-6 w-10"><input type="checkbox" id="cb-pilih-semua-siswa" onchange="toggleSemuaTerpilih(this.checked)" class="w-4 h-4 accent-rose-600" title="Pilih semua yang tampil"></th>
+<th class="p-4 font-bold">Kelas</th>
                   <th class="p-4 font-bold">NIS / Nama Siswa</th>
                   <th class="p-4 font-bold text-center">Total Absensi (H/S/I/D/A)</th>
                   <th class="p-4 font-bold text-center w-24" id="th-bobot-kehadiran">Kehadiran (10%)</th>
@@ -1110,8 +1118,8 @@
       async removeBulk(idsArray) {
         this._pastikanSiap();
         if (!idsArray || idsArray.length === 0) return { ok: true };
-        for (let i = 0; i < idsArray.length; i += 400) {
-          const chunk = idsArray.slice(i, i + 400).map(String);
+        for (let i = 0; i < idsArray.length; i += 50) {
+  const chunk = idsArray.slice(i, i + 50).map(String);
           const { error } = await supabaseClient.from(this.table).delete().in('id', chunk);
           if (error) throw error;
         }
@@ -1619,6 +1627,10 @@
     }
 
     async function renderTabelGuru() {
+          let siswaTerpilih = new Set();
+    let siswaTampilIds = [];
+
+    async function renderTabelGuru() {
       cekDataLama();
       const allSiswa = await dbSiswa.allDocs({ include_docs: true });
       const docs = allSiswa.rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id);
@@ -1626,7 +1638,6 @@
       const kelasSet = [...new Set(docs.map(d => d.kelas))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
       const filterBar = document.getElementById('filter-kelas-bar');
       filterBar.innerHTML = `<button onclick="setFilterKelas('SEMUA')" class="px-4 py-2 rounded-xl font-bold text-xs transition duration-150 ${filterKelasAktif === 'SEMUA' ? 'bg-[#1a73e8] text-white shadow-sm' : 'bg-slate-100 hover:bg-slate-200/80 text-slate-600'}">Semua</button>`;
-      
       kelasSet.forEach(k => {
         filterBar.innerHTML += `<button onclick="setFilterKelas('${k}')" class="px-4 py-2 rounded-xl font-bold text-xs transition duration-150 ${filterKelasAktif === k ? 'bg-[#1a73e8] text-white shadow-sm' : 'bg-slate-100 hover:bg-slate-200/80 text-slate-600'}">${k}</button>`;
       });
@@ -1635,28 +1646,36 @@
       filtered.sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
       document.getElementById('total-siswa-badge').innerText = `Total: ${filtered.length} Siswa`;
 
+      // Simpan daftar yang tampil; buang pilihan yang sudah tidak tampil / sudah terhapus
+      siswaTampilIds = filtered.map(d => d._id);
+      const tampil = new Set(siswaTampilIds);
+      siswaTerpilih = new Set([...siswaTerpilih].filter(id => tampil.has(id)));
+
       const tbody = document.getElementById('tabel-siswa-body');
-      tbody.innerHTML = '';
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="10" class="p-8 text-center text-slate-400 font-semibold">Belum ada data siswa di kelas ini.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="p-8 text-center text-slate-400 font-semibold">Belum ada data siswa di kelas ini.</td></tr>`;
+        updateBarHapusMassal();
         return;
       }
 
-      filtered.forEach(d => {
+      tbody.innerHTML = filtered.map(d => {
         const abs = d.absensi || { H:0, S:0, I:0, D:0, A:0 };
         const nil = d.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
         const kehadiran = hitungNilaiKehadiran(abs);
         const na = hitungNilaiAkhir(nil.rataTugas, nil.aktif, nil.rataUjian, abs);
         const st = hitungStatusKKM(na, abs.A, d.kelas);
 
-        const badgeStyle = st === 'Lulus' 
-          ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
+        const badgeStyle = st === 'Lulus'
+          ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
           : (st === 'Belum Lulus' ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-slate-100 text-slate-500 border-slate-200');
 
-        tbody.innerHTML += `
+        return `
           <tr class="hover:bg-blue-50/40 transition">
-            <td class="p-4 pl-6 font-bold text-slate-800">${d.kelas}</td>
+            <td class="p-4 pl-6 w-10">
+              <input type="checkbox" class="cb-siswa w-4 h-4 accent-rose-600" ${siswaTerpilih.has(d._id) ? 'checked' : ''} onchange="toggleSiswaTerpilih('${d._id}', this.checked)">
+            </td>
+            <td class="p-4 font-bold text-slate-800">${d.kelas}</td>
             <td class="p-4 font-bold text-slate-900">${d.nis} - ${d.nama}</td>
             <td class="p-4 text-center">
               <span class="px-2.5 py-1 rounded-xl bg-slate-100 text-xs font-mono font-bold text-slate-700 border border-slate-200/80">
@@ -1682,7 +1701,9 @@
             </td>
           </tr>
         `;
-      });
+      }).join('');
+
+      updateBarHapusMassal();
     }
 
     function setFilterKelas(kelas) {
@@ -2275,14 +2296,102 @@
     }
 
     async function hapusSiswa(id) {
-      if (confirm('Yakin ingin menghapus siswa ini dari database?')) {
-        const doc = await dbSiswa.get(id);
-        await dbSiswa.remove(doc);
-        try { const u = await dbUsers.get(id); await dbUsers.remove(u); } catch(e){}
+          function toggleSiswaTerpilih(id, checked) {
+      if (checked) siswaTerpilih.add(id); else siswaTerpilih.delete(id);
+      updateBarHapusMassal();
+    }
+
+    function toggleSemuaTerpilih(checked) {
+      siswaTampilIds.forEach(id => { if (checked) siswaTerpilih.add(id); else siswaTerpilih.delete(id); });
+      document.querySelectorAll('.cb-siswa').forEach(cb => { cb.checked = checked; });
+      updateBarHapusMassal();
+    }
+
+    function updateBarHapusMassal() {
+      const n = siswaTerpilih.size;
+      const total = siswaTampilIds.length;
+      const info = document.getElementById('info-terpilih-siswa');
+      const btnTerpilih = document.getElementById('btn-hapus-terpilih');
+      const btnSemua = document.getElementById('btn-hapus-semua');
+      const cbAll = document.getElementById('cb-pilih-semua-siswa');
+
+      if (info) info.innerText = n > 0 ? `${n} siswa dipilih` : 'Centang siswa untuk dihapus sekaligus';
+      if (btnTerpilih) { btnTerpilih.disabled = n === 0; btnTerpilih.innerText = `🗑️ Hapus Terpilih (${n})`; }
+      if (btnSemua) {
+        btnSemua.disabled = total === 0;
+        btnSemua.innerText = filterKelasAktif === 'SEMUA' ? `🗑️ Hapus Semua (${total})` : `🗑️ Hapus Semua ${filterKelasAktif} (${total})`;
+      }
+      if (cbAll) { cbAll.checked = total > 0 && n === total; cbAll.indeterminate = n > 0 && n < total; }
+    }
+
+    async function hapusSiswa(id) {
+      if (!confirm('Yakin ingin menghapus siswa ini dari database?')) return;
+      await prosesHapusSiswa([id], true);
+    }
+
+    async function hapusSiswaTerpilih() {
+      const ids = [...siswaTerpilih];
+      if (ids.length === 0) return;
+      const ok = confirm(`Hapus ${ids.length} siswa terpilih?\n\nYang ikut terhapus dari catatanmu: data siswa, absensi, nilai, dan pengumpulan tugasnya. Akun login siswa tidak dihapus.\n\nTindakan ini tidak bisa dibatalkan.`);
+      if (!ok) return;
+      await prosesHapusSiswa(ids, false);
+    }
+
+    async function hapusSemuaSiswa() {
+      const ids = [...siswaTampilIds];
+      if (ids.length === 0) return;
+      const lingkup = filterKelasAktif === 'SEMUA' ? 'SEMUA KELAS' : `kelas ${filterKelasAktif}`;
+      const ketik = prompt(`⚠️ Kamu akan menghapus ${ids.length} siswa dari ${lingkup}, beserta absensi, nilai, dan pengumpulan tugasnya.\n\nTindakan ini tidak bisa dibatalkan. Disarankan download Excel rekap dulu.\n\nKetik HAPUS (huruf besar) untuk melanjutkan:`);
+      if (ketik === null) return;
+      if (ketik.trim() !== 'HAPUS') { alert('Dibatalkan: kata konfirmasi tidak cocok.'); return; }
+      await prosesHapusSiswa(ids, false);
+    }
+
+    async function prosesHapusSiswa(ids, senyap) {
+      const btns = ['btn-hapus-terpilih', 'btn-hapus-semua'].map(i => document.getElementById(i)).filter(Boolean);
+      btns.forEach(b => { b.disabled = true; });
+      const info = document.getElementById('info-terpilih-siswa');
+      const setInfo = t => { if (info) info.innerText = t; };
+
+      try {
+        setInfo('⏳ Menghapus data siswa...');
+        await dbSiswa.removeBulk(ids);
+
+        // Bersihkan jejak siswa di absensi, buku nilai, dan pengumpulan tugas milik guru ini
+        setInfo('⏳ Membersihkan absensi & nilai terkait...');
+        const idSet = new Set(ids);
+
+        const absen = (await dbAbsen.allDocs({ include_docs: true })).rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id);
+        const absenUbah = absen.filter(a => {
+          let ubah = false;
+          if (a.data) ids.forEach(id => { if (a.data[id] !== undefined) { delete a.data[id]; ubah = true; } });
+          return ubah;
+        });
+        await dbAbsen.putBulk(absenUbah);
+
+        const nilai = (await dbNilai.allDocs({ include_docs: true })).rows.map(r => r.doc)
+          .filter(d => d.guru_id === currentUser._id && d.kategori);
+        const nilaiUbah = nilai.filter(n => {
+          let ubah = false;
+          ['data', 'belum'].forEach(k => {
+            if (n[k]) ids.forEach(id => { if (n[k][id] !== undefined) { delete n[k][id]; ubah = true; } });
+          });
+          return ubah;
+        });
+        await dbNilai.putBulk(nilaiUbah);
+
+        const tugas = (await dbTugas.allDocs({ include_docs: true })).rows.map(r => r.doc)
+          .filter(t => t.guru_id === currentUser._id && idSet.has(`${t.guru_id}_${t.nis}`));
+        await dbTugas.removeBulk(tugas.map(t => t._id));
+
+        ids.forEach(id => siswaTerpilih.delete(id));
+        if (!senyap) alert(`✅ ${ids.length} siswa berhasil dihapus.`);
+      } catch (err) {
+        alert('❌ Gagal menghapus sebagian/seluruh data. Periksa koneksi internet, lalu cek daftar dan ulangi.\n\nDetail: ' + (err.message || JSON.stringify(err)));
+      } finally {
         renderTabelGuru();
       }
     }
-
     async function updateSelectKelasGuru() {
       const allSiswa = await dbSiswa.allDocs({ include_docs: true });
       const kelasSet = new Set(allSiswa.rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id).map(d => d.kelas));
