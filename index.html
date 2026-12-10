@@ -908,7 +908,18 @@
           <div id="statistik-operator-container" class="space-y-3"></div>
         </div>
       </div>
-
+      <div class="bg-emerald-50 p-6 rounded-3xl border border-emerald-200/80">
+        <h3 class="font-extrabold text-sm text-emerald-800 mb-2 flex items-center gap-2"><span>🛟</span> Backup & Restore Database</h3>
+        <p class="text-xs text-emerald-700 mb-4">Unduh salinan seluruh data (Users, Siswa, Absen, Nilai, Jurnal, Materi, Tugas) sebagai cadangan di luar Supabase. Simpan file JSON-nya di Google Drive atau flashdisk. File JSON bisa dipulihkan kembali, sedangkan file Excel untuk dibaca atau diarsipkan.</p>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="backupSemuaData('json')" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition">💾 Backup JSON (bisa di-Restore)</button>
+          <button onclick="backupSemuaData('xlsx')" class="px-4 py-2.5 bg-white hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-300 transition">📊 Backup Excel</button>
+          <label class="px-4 py-2.5 bg-white hover:bg-amber-50 text-amber-700 text-xs font-bold rounded-xl border border-amber-300 transition cursor-pointer">♻️ Restore dari JSON
+            <input type="file" accept=".json" class="hidden" onchange="restoreDariBackup(this)">
+          </label>
+        </div>
+        <p id="backup-status" class="text-xs font-semibold text-emerald-700 mt-3"></p>
+      </div>
       <div class="bg-indigo-50 p-6 rounded-3xl border border-indigo-200/80">
         <h3 class="font-extrabold text-sm text-indigo-800 mb-2 flex items-center gap-2">
           <span>🔄</span> Migrasi Data dari Sistem Lama (Google Sheets)
@@ -2160,7 +2171,12 @@
     function bukaFileTugas(subId) {
       const sub = tugasFileCache[subId];
       if (!sub) { alert('Data file tidak ditemukan, coba muat ulang halaman.'); return; }
-
+      if (sub.files && sub.files.length > 1) {
+        bukaModal(`File dari ${sub.namaSiswa || sub.nis}`, sub.files.map((f, i) =>
+          `<a href="${linkAman(f.url)}" target="_blank" rel="noopener" class="flex items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:bg-blue-50 text-[#1a73e8] font-bold">📎 ${i + 1}. ${escHtml(f.name)}</a>`
+        ).join(''));
+        return;
+      }
       if (sub.fileUrl) {
         window.open(sub.fileUrl, '_blank');
         return;
@@ -4018,7 +4034,7 @@ async function uploadFotoSiswa() {
           else status = d.kategori === 'tugas' ? 'belum_dikerjakan' : 'belum_dinilai';
 
           // Tugas yang dikembalikan guru muncul lagi supaya siswa bisa memperbaiki
-          if (d.kategori === 'tugas' && sub && sub.status === 'Dikembalikan') status = 'dikembalikan';
+                    if ((d.kategori === 'tugas' || d.kategori === 'ujian') && sub && sub.status === 'Dikembalikan') status = 'dikembalikan';
 
           const jenisLabel = d.kategori === 'tugas' ? 'Tugas' : (d.kategori === 'ujian' ? 'Ujian' : 'Keaktifan');
           items.push({
@@ -4027,8 +4043,7 @@ async function uploadFotoSiswa() {
             tanggal: (typeof tanggalSesiISO === 'function') ? tanggalSesiISO(d) : '',
             soal: bangunDaftarSoal(d.linkSoal, d.lampiran),
             catatan: (status === 'dikembalikan' && sub) ? (sub.catatanGuru || '') : '',
-            materiId: (d.kategori === 'tugas' && (status === 'belum_dikerjakan' || status === 'sudah_kumpul' || status === 'dikembalikan')) ? d._id : null,
-            guruId: guruId, mapel: mapelDoc.mapel || '',
+            materiId: ((d.kategori === 'tugas' || d.kategori === 'ujian') && ['belum_dikerjakan', 'belum_dinilai', 'sudah_kumpul', 'dikembalikan'].includes(status)) ? d._id : null,            guruId: guruId, mapel: mapelDoc.mapel || '',
             sub: sub
           });
         });
@@ -4103,8 +4118,7 @@ async function uploadFotoSiswa() {
           : '';
 
         let blokUpload = '';
-        const boleUpload = it.materiId && (it.status === 'belum_kumpul' || it.status === 'belum_dikerjakan' || it.status === 'dikembalikan' || (it.status === 'sudah_kumpul' && !it.terlambat));
-        if (bisaUpload && boleUpload) {
+        const boleUpload = it.materiId && (it.status === 'belum_kumpul' || it.status === 'belum_dikerjakan' || it.status === 'belum_dinilai' || it.status === 'dikembalikan' || (it.status === 'sudah_kumpul' && !it.terlambat));        if (bisaUpload && boleUpload) {
           const infoSudah = it.sub
             ? `<p class="text-[10px] font-bold text-emerald-600 mt-2">📎 Sudah diupload: ${escHtml(it.sub.fileName)} — menunggu guru menilai</p>`
             : '';
@@ -4112,7 +4126,7 @@ async function uploadFotoSiswa() {
             <div class="mt-2 pt-2 border-t border-slate-100">
               ${infoSudah}
               <div class="flex items-center gap-2 mt-1.5">
-                <input type="file" id="file-tugas-${it.materiId}" class="text-[10px] flex-1 min-w-0">
+                <input type="file" multiple id="file-tugas-${it.materiId}" class="text-[10px] flex-1 min-w-0">
                 <button onclick="uploadTugasFile('${it.materiId}', '${it.guruId}', '${it.mapel}', this)" class="shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg transition">${it.sub ? 'Kirim Ulang' : '📤 Upload'}</button>
               </div>
             </div>`;
@@ -4243,61 +4257,65 @@ async function gabungFotoKePdf(files) {
   const blob = pdf.output('blob');
   return new File([blob], `Tugas_${currentUser.name.replace(/\s+/g, '_')}.pdf`, { type: 'application/pdf' });
 }
-    async function uploadTugasFile(materiId, guruId, mapel, btnEl) {
-  // Ambil input file yang satu wadah dengan tombol yang diklik (ID bisa ganda di halaman)
-  const fileInput = btnEl.parentElement.querySelector('input[type="file"]')
-                 || document.getElementById(`file-tugas-${materiId}`);
-  const file = fileInput && fileInput.files[0];
-  if (!file) { alert('Pilih file terlebih dahulu.'); return; }
+        async function uploadTugasFile(materiId, guruId, mapel, btnEl) {
+      const fileInput = btnEl.parentElement.querySelector('input[type="file"]')
+                     || document.getElementById(`file-tugas-${materiId}`);
+      const files = fileInput ? Array.from(fileInput.files) : [];
+      if (files.length === 0) { alert('Pilih file terlebih dahulu.'); return; }
 
-  const MAX_SIZE = 20 * 1024 * 1024;
-  if (file.size > MAX_SIZE) {
-    alert('Ukuran file maksimal 20MB. Ukuran file kamu: ' + (file.size / 1024 / 1024).toFixed(1) + 'MB.');
-    return;
-  }
+      const MAX_FILES = 10, MAX_SIZE = 20 * 1024 * 1024;
+      if (files.length > MAX_FILES) { alert(`Maksimal ${MAX_FILES} file sekali kirim.`); return; }
+      const besar = files.find(f => f.size > MAX_SIZE);
+      if (besar) { alert(`File "${besar.name}" lebih dari 20MB (${(besar.size / 1024 / 1024).toFixed(1)}MB).`); return; }
 
-  const teksAsli = btnEl.innerText;
-  btnEl.disabled = true;
-  btnEl.innerText = '⏳ Mengupload...';
+      const teksAsli = btnEl.innerText;
+      btnEl.disabled = true;
 
-  try {
-    const docId = `${materiId}_${currentUser._id}`;
+      try {
+        const docId = `${materiId}_${currentUser._id}`;
+        const dasar = `tugas/${docId.replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
+        let existing = null;
+        try { existing = await dbTugas.get(docId); } catch (e) {}
 
-    // Bersihkan ekstensi supaya path storage selalu valid
-    const extMentah = file.name.includes('.') ? file.name.split('.').pop() : '';
-    const ext = extMentah ? '.' + extMentah.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
-    const storagePath = `tugas/${docId.replace(/[^a-zA-Z0-9_.-]/g, '_')}${ext}`;
+        const stamp = Date.now();
+        const hasil = [];
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          btnEl.innerText = `⏳ ${i + 1}/${files.length}...`;
+          const extMentah = f.name.includes('.') ? f.name.split('.').pop() : '';
+          const ext = extMentah ? '.' + extMentah.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+          const path = `${dasar}_${stamp}_${i + 1}${ext}`;
+          const { error } = await supabaseClient.storage.from('tugas-siswa')
+            .upload(path, f, { upsert: true, contentType: f.type || 'application/octet-stream' });
+          if (error) throw error;
+          const { data } = supabaseClient.storage.from('tugas-siswa').getPublicUrl(path);
+          hasil.push({ name: f.name, mimeType: f.type, url: data.publicUrl, path });
+        }
 
-    const { error: uploadError } = await supabaseClient.storage
-      .from('tugas-siswa')
-      .upload(storagePath, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
-    if (uploadError) throw uploadError;
+        // Hapus file kiriman sebelumnya supaya storage tidak cepat penuh
+        if (existing && existing.files) {
+          const lama = existing.files.map(x => x.path).filter(Boolean);
+          if (lama.length) { try { await supabaseClient.storage.from('tugas-siswa').remove(lama); } catch (e) {} }
+        }
 
-    const { data: publicUrlData } = supabaseClient.storage
-      .from('tugas-siswa')
-      .getPublicUrl(storagePath);
+        await dbTugas.put({
+          _id: docId, materiId, guru_id: guruId, mapel,
+          nis: currentUser._id, namaSiswa: currentUser.name,
+          files: hasil,
+          fileName: hasil.length === 1 ? hasil[0].name : `${hasil.length} file: ${hasil.map(x => x.name).join(', ')}`,
+          mimeType: hasil[0].mimeType, fileUrl: hasil[0].url,
+          waktuUpload: new Date().toISOString(), status: 'Belum Dinilai', nilai: null,
+          catatanGuru: existing ? (existing.catatanGuru || '') : ''
+        });
 
-    let catatanLama = '';
-    try {
-      const existing = await dbTugas.get(docId);
-      catatanLama = existing.catatanGuru || '';
-    } catch (e) {}
-
-    await dbTugas.put({
-      _id: docId, materiId: materiId, guru_id: guruId, mapel: mapel,
-      nis: currentUser._id, namaSiswa: currentUser.name,
-      fileName: file.name, mimeType: file.type, fileUrl: publicUrlData.publicUrl,
-      waktuUpload: new Date().toISOString(), status: 'Belum Dinilai', nilai: null, catatanGuru: catatanLama
-    });
-
-    alert('✅ Tugas berhasil diupload!');
-    renderDashboardSiswa();
-  } catch (err) {
-    alert('❌ Gagal mengupload tugas.\n\nDetail: ' + (err.message || JSON.stringify(err)));
-    btnEl.disabled = false;
-    btnEl.innerText = teksAsli;
-  }
-}
+        alert(`✅ ${hasil.length} file berhasil diupload!`);
+        renderDashboardSiswa();
+      } catch (err) {
+        alert('❌ Gagal mengupload.\n\nDetail: ' + (err.message || JSON.stringify(err)));
+        btnEl.disabled = false;
+        btnEl.innerText = teksAsli;
+      }
+    }
 
     async function renderDashboardOrtu() {
       const nisAnak = currentUser.nis_anak;
@@ -4555,7 +4573,70 @@ async function gabungFotoKePdf(files) {
       document.getElementById('admin-paste-siswa').value = '';
       renderTabelOperator();
     }
+    const tabelBackup = () => ({ Users: dbUsers, Siswa: dbSiswa, Absen: dbAbsen, Nilai: dbNilai, Jurnal: dbJurnal, Materi: dbMateri, Tugas: dbTugas });
 
+    async function backupSemuaData(format) {
+      const statusEl = document.getElementById('backup-status');
+      const hasil = {};
+      try {
+        for (const [nama, db] of Object.entries(tabelBackup())) {
+          statusEl.innerText = `⏳ Mengambil ${nama}...`;
+          hasil[nama] = (await db.allDocs({ include_docs: true })).rows.map(r => r.doc);
+        }
+        const tgl = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+
+        if (format === 'json') {
+          const isi = JSON.stringify({ aplikasi: 'Portal Terpadu SMAN 15', dibuat: new Date().toISOString(), data: hasil });
+          const url = URL.createObjectURL(new Blob([isi], { type: 'application/json' }));
+          const a = document.createElement('a');
+          a.href = url; a.download = `Backup_Portal_SMAN15_${tgl}.json`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } else {
+          const wb = XLSX.utils.book_new();
+          for (const [nama, docs] of Object.entries(hasil)) {
+            const rows = docs.map(d => {
+              const r = {};
+              for (const k in d) {
+                let v = (d[k] && typeof d[k] === 'object') ? JSON.stringify(d[k]) : d[k];
+                if (typeof v === 'string' && v.length > 32000) v = v.slice(0, 32000) + '…(terpotong)';
+                r[k] = v;
+              }
+              return r;
+            });
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ info: 'kosong' }]), nama);
+          }
+          XLSX.writeFile(wb, `Backup_Portal_SMAN15_${tgl}.xlsx`);
+        }
+        statusEl.innerText = '✅ Backup selesai — ' + Object.entries(hasil).map(([n, d]) => `${n}: ${d.length}`).join(' • ');
+      } catch (err) {
+        statusEl.innerText = '❌ Gagal backup: ' + err.message;
+      }
+    }
+
+    async function restoreDariBackup(input) {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      const statusEl = document.getElementById('backup-status');
+      try {
+        const json = JSON.parse(await file.text());
+        const data = json.data || {};
+        const ringkas = Object.keys(tabelBackup()).map(n => `${n}: ${(data[n] || []).length}`).join('\n');
+        if (!confirm(`Pulihkan data dari backup ${json.dibuat || ''}?\n\n${ringkas}\n\nData dengan ID yang sama akan DITIMPA isi backup. Data yang dibuat setelah backup tidak dihapus.`)) return;
+
+        for (const [nama, db] of Object.entries(tabelBackup())) {
+          const docs = data[nama] || [];
+          if (!docs.length) continue;
+          statusEl.innerText = `⏳ Memulihkan ${nama} (${docs.length})...`;
+          await db.putBulk(docs);
+        }
+        statusEl.innerText = '✅ Restore selesai.';
+        renderTabelOperator();
+      } catch (err) {
+        statusEl.innerText = '❌ Gagal restore: ' + err.message;
+      }
+    }
     async function mulaiMigrasiData() {
       const oldUrl = document.getElementById('migrasi-url-lama').value.trim();
       if (!oldUrl) { alert('Isi dulu URL Web App Apps Script lama kamu.'); return; }
