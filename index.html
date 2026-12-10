@@ -30,8 +30,11 @@
       tampilkanErrorDiLayar('ERROR TERDETEKSI', 'Pesan: ' + e.message + '\nFile: ' + (e.filename || '-') + ' baris ' + (e.lineno || '-'));
     });
     window.addEventListener('unhandledrejection', function (e) {
-      tampilkanErrorDiLayar('ERROR PROSES BACKGROUND', 'Pesan: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
-    });
+  var r = e.reason;
+  var msg = r && r.message ? r.message : String(r);
+  var jejak = r && r.stack ? '\n' + r.stack.split('\n').slice(0, 5).join('\n') : '';
+  tampilkanErrorDiLayar('ERROR PROSES BACKGROUND', 'Pesan: ' + msg + jejak);
+});
   </script>
 
   <style>
