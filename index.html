@@ -2953,7 +2953,30 @@ function bangunDaftarSoal(link, lampiran) {
         alert('❌ Gagal menambah kolom nilai. Detail: ' + err.message);
       }
     }
+    async function editJudulSesi(sesiId) {
+      const statusEl = document.getElementById('spreadsheet-autosave-status');
+      try {
+        const sesi = spreadsheetSesiCache[sesiId] || await dbNilai.get(sesiId);
+        const baru = prompt('Ubah nama penilaian:', sesi.judul || '');
+        if (baru === null) return;
 
+        const judulBaru = baru.trim();
+        if (!judulBaru) { alert('Nama penilaian tidak boleh kosong.'); return; }
+        if (judulBaru === sesi.judul) return;
+
+        if (statusEl) statusEl.innerText = '⏳ Menyimpan nama baru...';
+        sesi.judul = judulBaru;
+        await dbNilai.put(sesi);
+        spreadsheetSesiCache[sesiId] = sesi;
+        await loadSpreadsheetNilai();
+
+        const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        if (statusEl) statusEl.innerText = `✅ Nama tersimpan pukul ${jam}`;
+      } catch (err) {
+        if (statusEl) statusEl.innerText = '❌ Gagal menyimpan nama — periksa koneksi internet';
+        alert('❌ Gagal mengubah nama penilaian. Detail: ' + (err.message || JSON.stringify(err)));
+      }
+    }
     async function hapusNilaiEntry(docId, btnEl) {
       const konfirmasi = confirm('Hapus sesi nilai ini? Kontribusi nilai dari sesi ini akan dihapus dari rata-rata rapor semua siswa yang tercatat di sini.');
       if (!konfirmasi) return;
@@ -3067,7 +3090,10 @@ function bangunDaftarSoal(link, lampiran) {
         const ikon = s.kategori === 'tugas' ? '📝' : '🎯';
         headHtml += `
           <th class="p-2 text-center min-w-[120px] align-top sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-sm">
-            <div class="${warna} normal-case font-extrabold text-[10px] leading-tight">${ikon} ${s.judul}</div>
+              <div class="${warna} normal-case font-extrabold text-[10px] leading-tight flex items-start justify-center gap-1">
+              <span>${ikon} ${escHtml(s.judul)}</span>
+              <button onclick="editJudulSesi('${s._id}')" title="Ubah nama penilaian" class="shrink-0 text-slate-400 hover:text-[#1a73e8]">✏️</button>
+            </div>
             <input type="date" value="${tanggalSesiISO(s)}" onchange="editTanggalSesi('${s._id}', this.value)" title="Klik untuk ubah tanggal" class="mt-1 w-full p-1 border rounded-lg text-[10px] font-semibold text-slate-600 bg-white normal-case">
             <button onclick="hapusNilaiEntry('${s._id}', this)" title="Hapus sesi ini" class="mt-1 text-[9px] text-rose-400 hover:text-rose-600 font-bold normal-case">🗑️ Hapus</button>
           </th>`;
