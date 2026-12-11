@@ -626,7 +626,11 @@
           <h3 class="font-extrabold text-lg text-slate-800 mb-2 flex items-center gap-2">
             <span>📥</span> Pengumpulan Tugas Siswa
           </h3>
-          <p class="text-xs text-slate-500 mb-6">Daftar tugas yang perlu dikumpulkan, beserta file yang sudah diupload siswa. Nilai yang kamu masukkan otomatis masuk ke rata-rata Tugas siswa di Buku Nilai.</p>
+                    <p class="text-xs text-slate-500 mb-4">Daftar tugas yang perlu dikumpulkan, beserta file yang sudah diupload siswa. Nilai yang kamu masukkan otomatis masuk ke rata-rata Tugas siswa di Buku Nilai.</p>
+          <label class="inline-flex items-center gap-2 mb-5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs font-bold text-slate-600">
+            <input type="checkbox" onchange="toggleTampilSudahDinilai(this)" class="w-4 h-4 accent-emerald-600">
+            Tampilkan yang sudah dinilai
+          </label>
           <div id="list-pengumpulan-tugas" class="space-y-5"></div>
         </div>
       </div>
@@ -3640,6 +3644,12 @@ async function aksiPengumpulan(subDocId, aksi, btnEl) {
     btnEl.innerText = teksAsli;
   }
 }
+        let tampilkanSudahDinilai = false;
+    function sudahDinilai(sub) { return !!sub && sub.status === 'Sudah Dinilai'; }
+    function toggleTampilSudahDinilai(cb) {
+      tampilkanSudahDinilai = cb.checked;
+      loadPengumpulanTugas();
+    }
     async function loadPengumpulanTugas() {
       const allMateri = await dbMateri.allDocs({ include_docs: true });
       const materiTugas = allMateri.rows.map(r => r.doc).filter(d => d.guru_id === currentUser._id && d.perluDikumpulkan);
@@ -3671,10 +3681,13 @@ async function aksiPengumpulan(subDocId, aksi, btnEl) {
         const subMap = {};
         subsForThis.forEach(s => { subMap[s.nis] = s; });
 
-        let rows = '';
+                let rows = '';
+        let tersembunyi = 0;
         siswaTerkait.forEach(s => {
           const sub = subMap[s.nis];
-          if (sub) {
+          if (sub && sudahDinilai(sub) && !tampilkanSudahDinilai) {
+            tersembunyi++;
+          } else if (sub) {
             rows += `
               <div class="p-3 rounded-xl bg-white border border-slate-100 space-y-2">
                 <div class="flex items-start justify-between gap-2">
@@ -3712,7 +3725,7 @@ async function aksiPengumpulan(subDocId, aksi, btnEl) {
               </div>
               <span class="text-[10px] font-extrabold bg-blue-50 text-blue-600 px-2.5 py-1 rounded-full border border-blue-100 shrink-0">${subsForThis.length}/${siswaTerkait.length} sudah upload</span>
             </div>
-            <div class="space-y-2">${rows || '<p class="text-xs text-slate-400 font-semibold py-2">Belum ada siswa di kelas ini.</p>'}</div>
+                        <div class="space-y-2">${rows || (tersembunyi ? '' : '<p class="text-xs text-slate-400 font-semibold py-2">Belum ada siswa di kelas ini.</p>')}${tersembunyi ? `<p class="text-[11px] text-emerald-600 font-bold pt-1">✅ ${tersembunyi} siswa sudah dinilai (disembunyikan)</p>` : ''}</div>
           </div>
         `;
       });
@@ -3725,13 +3738,20 @@ async function renderUploadDariBukuNilai(cont) {
     .filter(d => d.guru_id === currentUser._id && d.kategori)
     .forEach(d => { sesiMap[d._id] = d; });
 
-  const allTugas = await dbTugas.allDocs({ include_docs: true });
+    const allTugas = await dbTugas.allDocs({ include_docs: true });
   const subs = allTugas.rows.map(r => r.doc).filter(t => t.guru_id === currentUser._id && sesiMap[t.materiId]);
   subs.forEach(s => { tugasFileCache[s._id] = s; });
   if (subs.length === 0) return;
 
+  const subsTampil = tampilkanSudahDinilai ? subs : subs.filter(s => !sudahDinilai(s));
+  const jumlahDisembunyikan = subs.length - subsTampil.length;
+  if (subsTampil.length === 0) {
+    cont.innerHTML += `<p class="text-[11px] text-emerald-600 font-bold pt-2">✅ Semua upload dari kolom Buku Nilai sudah dinilai (${jumlahDisembunyikan} disembunyikan)</p>`;
+    return;
+  }
+
   const perSesi = {};
-  subs.forEach(s => { (perSesi[s.materiId] = perSesi[s.materiId] || []).push(s); });
+  subsTampil.forEach(s => { (perSesi[s.materiId] = perSesi[s.materiId] || []).push(s); });
 
   cont.innerHTML += `<h4 class="font-extrabold text-xs text-slate-500 uppercase tracking-wider pt-2">Upload dari Kolom Buku Nilai</h4>`;
   Object.keys(perSesi).forEach(sesiId => {
