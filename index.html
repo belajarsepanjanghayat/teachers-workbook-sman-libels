@@ -4683,7 +4683,10 @@ async function gabungFotoKePdf(files) {
       for (let s of daftarSheet) {
         statusEl.innerText = `⏳ Mengambil data "${s.name}" dari sistem lama...`;
         try {
-          const res = await fetch(`${oldUrl}?action=allDocs&sheet=${s.name}`);
+                    const u = new URL(oldUrl);
+          u.searchParams.set('action', 'allDocs');
+          u.searchParams.set('sheet', s.name);
+          const res = await fetch(u);
           const json = await res.json();
           if (json.error) { ringkasan.push(`${s.name}: gagal (${json.error})`); continue; }
           const docs = json.docs || [];
