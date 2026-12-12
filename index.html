@@ -727,7 +727,14 @@
   </div>
   <div id="grid-bingkai-siswa" class="view-hidden grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100"></div>
 </div>
-
+      <div id="kartu-rapor-sementara" class="view-hidden bg-white p-6 md:p-8 rounded-3xl shadow-[0_2px_12px_rgba(0,0,0,0.03)] border border-slate-200/60">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
+          <h3 class="font-extrabold text-lg text-slate-800 flex items-center gap-2"><span>🎓</span> Nilai Rapor Sementara</h3>
+          <span class="text-[10px] font-extrabold bg-amber-50 text-amber-700 px-3 py-1 rounded-full border border-amber-200 uppercase tracking-wider">Belum final</span>
+        </div>
+        <p class="text-xs text-slate-500 mb-4">Dihitung otomatis dari kehadiran, keaktifan, tugas, dan ujian sampai hari ini. Nilai masih bisa berubah sampai nilai rapor ditetapkan guru.</p>
+        <div id="isi-rapor-sementara" class="overflow-x-auto"></div>
+      </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div class="md:col-span-2 bg-white p-6 md:p-8 rounded-3xl shadow-[0_2px_12px_rgba(0,0,0,0.03)] border border-slate-200/60 space-y-5">
           <div class="flex justify-between items-center border-b border-slate-100 pb-3">
@@ -3645,7 +3652,19 @@ async function aksiPengumpulan(subDocId, aksi, btnEl) {
   }
 }
         let tampilkanSudahDinilai = false;
-    function sudahDinilai(sub) { return !!sub && sub.status === 'Sudah Dinilai'; }
+        function sudahDinilai(sub, sesi) {
+      if (!sub) return false;
+      if (sub.status === 'Sudah Dinilai') return true;
+      if (sub.status === 'Dikembalikan' || sub.kirimUlang) return false;
+      if (sub.nilai !== null && sub.nilai !== undefined && sub.nilai !== '') return true;
+      if (sesi && sesi.data) {
+        const sid = `${sub.guru_id}_${sub.nis}`;
+        const adaNilai = sesi.data[sid] !== undefined;
+        const belum = !!(sesi.belum && sesi.belum[sid]);
+        if (adaNilai && !belum) return true;
+      }
+      return false;
+    }
     function toggleTampilSudahDinilai(cb) {
       tampilkanSudahDinilai = cb.checked;
       loadPengumpulanTugas();
@@ -3743,7 +3762,7 @@ async function renderUploadDariBukuNilai(cont) {
   subs.forEach(s => { tugasFileCache[s._id] = s; });
   if (subs.length === 0) return;
 
-  const subsTampil = tampilkanSudahDinilai ? subs : subs.filter(s => !sudahDinilai(s));
+  const subsTampil = tampilkanSudahDinilai ? subs : subs.filter(s => !sudahDinilai(s, sesiMap[s.materiId]));
   const jumlahDisembunyikan = subs.length - subsTampil.length;
   if (subsTampil.length === 0) {
     cont.innerHTML += `<p class="text-[11px] text-emerald-600 font-bold pt-2">✅ Semua upload dari kolom Buku Nilai sudah dinilai (${jumlahDisembunyikan} disembunyikan)</p>`;
@@ -3831,7 +3850,77 @@ function keBukuNilai(kelas) {
         btnEl.innerText = teksAsli;
       }
     }
+    function ambilPengaturanGuru(nilaiDocs, guruId) {
+      const b = nilaiDocs.find(d => d._id === 'pengaturan_bobot_' + guruId);
+      const k = nilaiDocs.find(d => d._id === 'pengaturan_kkm_' + guruId);
+      return {
+        bobot: b ? { kehadiran: Number(b.kehadiran ?? 10), aktif: Number(b.aktif), tugas: Number(b.tugas), ujian: Number(b.ujian) }
+                 : { kehadiran: 10, aktif: 15, tugas: 25, ujian: 50 },
+        kkm: k ? { X: Number(k.X), XI: Number(k.XI), XII: Number(k.XII) } : { X: 78, XI: 78, XII: 78 }
+      };
+    }
 
+    function hitungRaporSementara(d, nilaiDocs) {
+      const { bobot, kkm } = ambilPengaturanGuru(nilaiDocs, d.guru_id);
+      const abs = d.absensi || { H: 0, S: 0, I: 0, D: 0, A: 0 };
+      const nil = d.nilai || { rataTugas: 0, aktif: 0, rataUjian: 0 };
+      const kehadiran = hitungNilaiKehadiran(abs);
+      const tugas = Number(nil.rataTugas) || 0, aktif = Number(nil.aktif) || 0, ujian = Number(nil.rataUjian) || 0;
+      const nilaiAkhir = kehadiran * bobot.kehadiran / 100 + aktif * bobot.aktif / 100 + tugas * bobot.tugas / 100 + ujian * bobot.ujian / 100;
+      const target = kkm[getTingkatFromKelas(d.kelas)] || 78;
+      return {
+        bobot, kehadiran, tugas, aktif, ujian, nilaiAkhir, kkm: target,
+        adaNilai: tugas > 0 || aktif > 0 || ujian > 0,
+        tuntas: nilaiAkhir >= target && (abs.A || 0) < 4
+      };
+    }
+
+    function renderRaporSementara(mapelDocs, nilaiDocs) {
+      const kartu = document.getElementById('kartu-rapor-sementara');
+      const isi = document.getElementById('isi-rapor-sementara');
+      if (!kartu || !isi) return;
+      if (!mapelDocs || mapelDocs.length === 0) { kartu.classList.add('view-hidden'); return; }
+
+      const f = v => Number(v).toFixed(1);
+      const sel = (nilai, bobot, suffix) => `<td class="p-3 text-center"><div class="font-bold text-slate-700">${f(nilai)}${suffix || ''}</div><div class="text-[9px] text-slate-400 font-semibold">bobot ${bobot}%</div></td>`;
+
+      const baris = mapelDocs.map(d => {
+        const r = hitungRaporSementara(d, nilaiDocs);
+        const akhir = r.adaNilai
+          ? `<span class="text-lg font-black ${r.tuntas ? 'text-emerald-600' : 'text-rose-600'}">${f(r.nilaiAkhir)}</span>`
+          : `<span class="text-slate-300 font-black">—</span>`;
+        const status = !r.adaNilai
+          ? `<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-500 border border-slate-200">Belum ada nilai</span>`
+          : (r.tuntas
+              ? `<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-600 border border-emerald-200">✅ Tuntas</span>`
+              : `<span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-50 text-rose-600 border border-rose-200">Belum tuntas</span>`);
+        return `
+          <tr>
+            <td class="p-3 min-w-[130px]"><div class="font-extrabold text-sm text-slate-800">${escHtml(d.mapel || 'Mapel Belum Diatur')}</div><div class="text-[10px] text-slate-400 font-semibold">${escHtml(d.guruNama || '')}</div></td>
+            ${sel(r.kehadiran, r.bobot.kehadiran, '%')}
+            ${sel(r.tugas, r.bobot.tugas)}
+            ${sel(r.aktif, r.bobot.aktif)}
+            ${sel(r.ujian, r.bobot.ujian)}
+            <td class="p-3 text-center">${akhir}</td>
+            <td class="p-3 text-center font-bold text-slate-500">${r.kkm}</td>
+            <td class="p-3 text-center">${status}</td>
+          </tr>`;
+      }).join('');
+
+      isi.innerHTML = `
+        <table class="w-full text-left text-sm border-collapse">
+          <thead>
+            <tr class="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-400 font-extrabold border-b border-slate-200/80">
+              <th class="p-3">Mapel</th><th class="p-3 text-center">Kehadiran</th><th class="p-3 text-center">Tugas</th>
+              <th class="p-3 text-center">Keaktifan</th><th class="p-3 text-center">Ujian</th>
+              <th class="p-3 text-center">Nilai Akhir</th><th class="p-3 text-center">KKM</th><th class="p-3 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">${baris}</tbody>
+        </table>
+        <p class="text-[10px] text-slate-400 font-semibold mt-3">Tuntas jika nilai akhir ≥ KKM dan Alpa kurang dari 4.</p>`;
+      kartu.classList.remove('view-hidden');
+    }
     async function renderDashboardSiswa() {
       const all = await dbSiswa.allDocs({ include_docs: true });
       const mapelDocs = all.rows.map(r => r.doc).filter(d => d.nis === currentUser._id);
@@ -3864,7 +3953,7 @@ function keBukuNilai(kelas) {
       const submissionMap = {};
       allTugas.rows.map(r => r.doc).filter(t => t.nis === currentUser._id).forEach(t => { submissionMap[t.materiId] = t; });
       const fotoGuruMap = await ambilFotoGuruMap(mapelDocs.map(d => d.guru_id));
-
+      renderRaporSementara(mapelDocs, nilaiDocs);
       cont.innerHTML = '';
       let semuaItemsUntukPoin = [];
 
@@ -4325,7 +4414,8 @@ async function gabungFotoKePdf(files) {
           fileName: hasil.length === 1 ? hasil[0].name : `${hasil.length} file: ${hasil.map(x => x.name).join(', ')}`,
           mimeType: hasil[0].mimeType, fileUrl: hasil[0].url,
           waktuUpload: new Date().toISOString(), status: 'Belum Dinilai', nilai: null,
-          catatanGuru: existing ? (existing.catatanGuru || '') : ''
+          catatanGuru: existing ? (existing.catatanGuru || '') : '',
+          kirimUlang: !!existing
         });
 
         alert(`✅ ${hasil.length} file berhasil diupload!`);
